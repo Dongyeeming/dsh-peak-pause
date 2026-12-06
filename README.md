@@ -73,11 +73,14 @@ dsh plugin --profile desktop add file:"D:\path\to\dsh-peak-pause"
 
 | 状态 | 文案 | 颜色 | 点击 |
 |---|---|---|---|
-| 平价 | 平价 · 运行中 | 绿 `#16a34a` | 展开/收起时段说明 |
-| 高峰、有会话在等 | 高峰 · 已暂停 N | 洋红 `#eb2f96` | **放行本会话**（到本峰段结束） |
-| 高峰、没有会话在等 | 高峰 · 自动暂停 | 洋红 | 放行本会话（预放行） |
-| 高峰、已放行 | 高峰 · 本会话已放行 | 洋红 | 再次放行（无副作用） |
-| 已关闭 | 峰时暂停 · 已关闭 | 灰 | 展开说明 |
+| 平价 | 平价 | 绿 `#16a34a` | 展开/收起时段说明 |
+| 高峰、有会话在等 | 峰时·暂停 N | 红 `#ef4444` | **放行本会话**（到本峰段结束） |
+| 高峰、没有会话在等 | 峰时·暂停 | 红 | 放行本会话（预放行） |
+| 高峰、已放行 | 峰时·放行 | 红 | 再次放行（无副作用） |
+| 已关闭 | 已关闭 | 灰 | 展开说明 |
+
+> 徽标是**单行**的（`white-space:nowrap` + `flex:0 0 auto`），侧边栏展开时不会被挤成竖排；
+> 完整文案只放在 `title` 提示与展开详情里。
 
 点击**只**调 `POST /peak-pause/resume`，**不发 prompt**。
 
@@ -120,7 +123,7 @@ dsh plugin --profile desktop add file:"D:\path\to\dsh-peak-pause"
 
 1. `node test/internals.test.mjs` — 时段判定 / 节假日 / 边界 / 放行语义（离线）。
 2. `node test/client.test.mjs` — 客户端工厂契约、注册的 slot、首帧安全（离线，不需要 React）。
-3. 页面验收：`POST /peak-pause/force {"minutes":5}` → 徽标应立刻变洋红「高峰 · 自动暂停」；
+3. 页面验收：`POST /peak-pause/force {"minutes":5}` → 徽标应立刻变红「峰时·暂停」；
    发一条消息应停住不耗 token；点徽标 → 消息继续；`POST /peak-pause/force {"on":false}` 恢复。
 
 ## 已知边界
@@ -143,6 +146,11 @@ test/            两个离线测试（不进 npm 包）
 ```
 
 改完 `node --check index.js && node --check client.js`，再跑两个测试；宿主半边改动需重启 DSH。
+
+## 变更
+
+- **1.0.1**：高峰色由洋红 `#eb2f96` 改为红 `#ef4444`；徽标强制单行（`white-space:nowrap` + `flex:0 0 auto`），侧边栏展开时不再竖排折字；文案缩短为「平价 / 峰时·暂停 N / 峰时·放行 / 已关闭」。
+- **1.0.0**：首个公开版本。
 
 ## License
 
