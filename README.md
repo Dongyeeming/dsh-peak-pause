@@ -41,19 +41,28 @@ Apply when：安装 / 升级 / 改这个包，或排查「峰时没停、平价�
 
 ## 安装
 
-在 DSH 里（推荐，走插件市场）：
+**方式一：Release 预打包（npm 不通的网络用这个）**
+
+```bash
+dsh plugin --profile desktop add https://github.com/Dongyeeming/dsh-peak-pause/releases/latest/download/dsh-peak-pause.tgz
+```
+
+**方式二：npm 包名**
 
 ```bash
 dsh plugin --profile desktop add dsh-peak-pause
 ```
 
-或本地源码目录（开发时）：
+**方式三：本地源码目录（开发时）**
 
 ```bash
 dsh plugin --profile desktop add file:"D:\path\to\dsh-peak-pause"
 ```
 
 装完**重启 DSH**（宿主半边才会加载）。卸载：`dsh plugin --profile desktop remove dsh-peak-pause`。
+
+> `dsh plugin` 把参数原样转发给 pnpm，所以 **tarball URL、本地路径、包名**三种 spec 都能装。
+> npm 站点被墙/被拦时用方式一即可，功能与方式二完全一致。
 
 > 本包自带 `cordis.patch.yml`（`dsh.bundle.patch`）与 `dsh.client` 声明，安装即装配，
 > **不需要**手动改 profile 的 `cordis.patch.yml`，也不需要改任何其他插件的代码。
