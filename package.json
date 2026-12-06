@@ -1,6 +1,6 @@
 {
   "name": "dsh-peak-pause",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Peak-hour pause for DeepSeek Harness: holds each model request while DeepSeek peak pricing is active (Mon-Fri 09:00-12:00 and 14:00-18:00 Asia/Shanghai, holidays and weekends exempt) and resumes the same turn automatically once off-peak pricing returns. Nothing is cancelled.",
   "keywords": [
     "dsh",
