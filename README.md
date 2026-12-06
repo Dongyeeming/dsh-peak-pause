@@ -1,2 +1,140 @@
-# dsh-peak-pause
-Holds the next agent step while DeepSeek is charging peak-hour prices, then resumes it automatically off-peak. Ships a clickable peak/off-peak badge above the composer.
+# dsh-peak-pause — 峰时暂停
+
+> DeepSeek 高峰计价时段自动挂起每一步模型请求，平价时段一到自动接着跑。**不 cancel、不删消息**。
+> 载体：DeepSeek Harness（DSH）插件包。宿主半边 + 浏览器半边各一个文件，零运行时依赖。
+
+## ⚠️ 工作纪律（先读这段，别跳）
+
+Apply when：安装 / 升级 / 改这个包，或排查「峰时没停、平价没续、徽标不出现、点了没反应」。
+
+1. **只拦「下一步」，不停轮次**。插件挂在 `agent/pre-step` 瀑布上，把这一步的模型请求挂起等到平价再放行；
+   已经在跑的轮次、已产生的工具结果与对话历史原样保留。**任何时候都不调用 `agent.cancel()`**。
+2. **判据必须回官网核对**：高峰 = 周一至周五 **09:00–12:00、14:00–18:00（北京时间）**，周末与法定节假日全天平价。
+   唯一权威源 <https://api-docs.deepseek.com/quick_start/pricing>（官方原文按 UTC 书写：peak = 01:00–04:00 与 06:00–10:00 UTC，周一到周五，不含中国法定节假日）。
+   **改窗口前先读官网**，不要凭印象改。表外年份自动退化为「只看工作日」。
+3. **失败必须放行（fail-open）**：判定抛错就当非高峰。宁可多花点钱，也不能把会话焊死。
+4. **改哪个文件要分清**：`index.js` 是宿主半边，改完**必须重启 DSH**；`client.js` 是浏览器半边（徽标），生产构建下同样要重载客户端模块。
+5. **两个半边只有一处口径**：时段表只在 `index.js`，`client.js` 只读 `GET /peak-pause/state`。
+   **禁止**在客户端再抄一份时段表（两份口径必然漂移）。
+6. 客户端**不得**读取或修改第三方插件的 DOM / 样式 / 源码；徽标只注册在自己的 slot 上。
+
+反例 ❌：用 `agent.cancel()` 停轮次再重放（工具会重复执行）；
+❌ 在 `pre-step` 里无超时 `await` 且不挂 abort 监听（用户点停止也解不开）；
+❌ 为了「看起来在工作」在客户端伪造峰谷判断。
+
+## 它怎么工作
+
+```
+用户发消息
+   │
+   ├─ agent/pre-step ──► 峰时？ ──是──► 挂起（记住会话，最多 6 h）──┐
+   │                                   │                          │
+   │                               平价/放行/用户停止 ─────────────┘
+   │                                   │
+   └───────────────────────────────────┴──► 继续跑这一步（不重放、不 cancel）
+```
+
+- 每 15 s 检查一次；只要还有被挂起的会话且已进入平价，立刻全部放行。
+- 挂起上限 `maxHoldMs`（默认 6 h）：超时自动放行，避免长期占着会话。
+- 用户点「停止」：这一条会话不再计入「被暂停」名单（`/state` 的 `stopped`），不会被当成在等。
+- 环境不支持 `webServer` 时插件仍会做门控，只是没有状态路由（徽标不显示）。
+
+## 安装
+
+在 DSH 里（推荐，走插件市场）：
+
+```bash
+dsh plugin --profile desktop add dsh-peak-pause
+```
+
+或本地源码目录（开发时）：
+
+```bash
+dsh plugin --profile desktop add file:"D:\path\to\dsh-peak-pause"
+```
+
+装完**重启 DSH**（宿主半边才会加载）。卸载：`dsh plugin --profile desktop remove dsh-peak-pause`。
+
+> 本包自带 `cordis.patch.yml`（`dsh.bundle.patch`）与 `dsh.client` 声明，安装即装配，
+> **不需要**手动改 profile 的 `cordis.patch.yml`，也不需要改任何其他插件的代码。
+
+## 界面
+
+输入框上方常驻一个徽标（slot `conversation.composer.dock`）：
+
+| 状态 | 文案 | 颜色 | 点击 |
+|---|---|---|---|
+| 平价 | 平价 · 运行中 | 绿 `#16a34a` | 展开/收起时段说明 |
+| 高峰、有会话在等 | 高峰 · 已暂停 N | 洋红 `#eb2f96` | **放行本会话**（到本峰段结束） |
+| 高峰、没有会话在等 | 高峰 · 自动暂停 | 洋红 | 放行本会话（预放行） |
+| 高峰、已放行 | 高峰 · 本会话已放行 | 洋红 | 再次放行（无副作用） |
+| 已关闭 | 峰时暂停 · 已关闭 | 灰 | 展开说明 |
+
+点击**只**调 `POST /peak-pause/resume`，**不发 prompt**。
+
+## 配置
+
+默认即可用。要改的话，在 profile 的 `cordis.patch.yml` 里给这一行加 `config`：
+
+```yaml
+- insert:
+    - id: peak-pause
+      name: dsh-peak-pause
+      config:
+        enabled: true
+        windows:
+          - { start: "09:00", end: "12:00" }
+          - { start: "14:00", end: "18:00" }
+        maxHoldMs: 21600000
+        tickMs: 15000
+```
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `true` | `false` 时完全放行，只保留状态路由 |
+| `windows` | 两段 | `{start,end}` 数组，`HH:MM` 北京时间；空数组表示「没有高峰」 |
+| `maxHoldMs` | `21600000`（6 h） | 单次挂起上限，超时放行 |
+| `tickMs` | `15000` | 退峰检查间隔（毫秒） |
+| `clock` | `null` | 仅测试用：注入固定时间 |
+
+## HTTP 接口（宿主半边提供，同源）
+
+| 方法 | 路径 | 语义 |
+|---|---|---|
+| `GET` | `/peak-pause/state` | 当前判定与挂起清单。字段：`ok,enabled,peak,reason,label,wall,nextChangeAt,nextChangeWall,nextChangePeak,windows,bypass,forced,held,stopped` |
+| `POST` | `/peak-pause/resume` | `{sessionId?}` 放行一条；不带 `sessionId` 放行全部；`{minutes?}` 覆盖到点 |
+| `POST` | `/peak-pause/force` | 调试：`{on?:true,minutes?:10}` 强制按高峰处理（纯内存，重启即失效） |
+
+`force` 是**测试通道**：真高峰一天只有 4 小时且限工作日，验「门 / 徽标 / 放行」不可能靠等到点。
+
+## 验收
+
+1. `node test/internals.test.mjs` — 时段判定 / 节假日 / 边界 / 放行语义（离线）。
+2. `node test/client.test.mjs` — 客户端工厂契约、注册的 slot、首帧安全（离线，不需要 React）。
+3. 页面验收：`POST /peak-pause/force {"minutes":5}` → 徽标应立刻变洋红「高峰 · 自动暂停」；
+   发一条消息应停住不耗 token；点徽标 → 消息继续；`POST /peak-pause/force {"on":false}` 恢复。
+
+## 已知边界
+
+- **只覆盖模型请求**：文件读写、工具调用前的等待不在门控内（工具调用本身不产生模型账单）。
+- **判定在本机**：客户端改系统时间/时区不影响判定（固定 UTC+8），但改本机时钟会影响。
+- **不跨进程**：状态在内存里，多开 DSH 实例各自独立。
+- **节假日表有截止年份**：表外年份退化为「只看工作日」，届时需补表。
+- **挂起期间页面可以关**：门在宿主进程里，关页面不影响，重启 DSH 会丢失挂起状态（会话本身不丢）。
+
+## 开发
+
+```
+index.js         宿主半边：判定 + pre-step 门控 + /peak-pause/* 路由
+client.js        浏览器半边：输入框上方徽标（React.createElement，无构建步骤）
+cordis.patch.yml profile 装配行
+dsh.plugin.json  市场/清单元数据
+locale/{zh,en}.json 市场展示文案
+test/            两个离线测试（不进 npm 包）
+```
+
+改完 `node --check index.js && node --check client.js`，再跑两个测试；宿主半边改动需重启 DSH。
+
+## License
+
+MIT
