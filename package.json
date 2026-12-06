@@ -1,0 +1,64 @@
+{
+  "name": "dsh-peak-pause",
+  "version": "1.0.0",
+  "description": "Peak-hour pause for DeepSeek Harness: holds each model request while DeepSeek peak pricing is active (Mon-Fri 09:00-12:00 and 14:00-18:00 Asia/Shanghai, holidays and weekends exempt) and resumes the same turn automatically once off-peak pricing returns. Nothing is cancelled.",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "peak",
+    "off-peak",
+    "pause",
+    "cost",
+    "rate-limit"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "YDONG"
+  },
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "dsh.plugin.json",
+    "locale",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20",
+    "dsh": "*"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Dongyeeming/dsh-peak-pause.git"
+  },
+  "homepage": "https://github.com/Dongyeeming/dsh-peak-pause#readme",
+  "bugs": {
+    "url": "https://github.com/Dongyeeming/dsh-peak-pause/issues"
+  }
+}
