@@ -1,0 +1,6 @@
+node_modules/
+*.tgz
+publish/.secrets/
+publish/*.log
+_profile-backup/
+templates/
