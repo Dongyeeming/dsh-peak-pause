@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Peak-hour pause",
+    "description": "Holds every model request while DeepSeek peak pricing is active (Mon-Fri 09:00-12:00 and 14:00-18:00 Asia/Shanghai; weekends and Chinese public holidays are off-peak all day) and resumes the same turn automatically once off-peak pricing returns. Nothing is cancelled: the paused step simply waits, so tool results and conversation history stay intact. A small peak/off-peak badge sits above the composer, and one click releases the current session for the rest of the peak window."
+  }
+}
