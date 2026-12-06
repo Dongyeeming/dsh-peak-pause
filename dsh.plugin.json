@@ -1,0 +1,15 @@
+{
+  "id": "dsh-external/dsh-peak-pause",
+  "version": "1.0.0",
+  "main": "./index.js",
+  "engines": {
+    "dsh": "*"
+  },
+  "contributes": {
+    "tools": [],
+    "skills": []
+  },
+  "client": {
+    "main": "./client.js"
+  }
+}
