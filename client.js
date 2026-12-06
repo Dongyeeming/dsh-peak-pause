@@ -27,8 +27,8 @@ window.__ModuleLoader__.load({
 		const React = require('react')
 		const h = React.createElement
 
-		/** 与宿主「被停止生成」同色系的洋红；平价用绿，关闭/未知用灰。 */
-		const C_PEAK = '#eb2f96'
+		/** 高峰用红色（醒目、与错误/停止语义一致）；平价用绿，关闭/未知用灰。 */
+		const C_PEAK = '#ef4444'
 		const C_OFF = '#16a34a'
 		const C_IDLE = '#94a3b8'
 
@@ -39,14 +39,14 @@ window.__ModuleLoader__.load({
 
 		const TEXT = {
 			zh: {
-				peak: '高峰 · 自动暂停',
-				held: (n) => `高峰 · 已暂停 ${n}`,
-				bypass: '高峰 · 本会话已放行',
-				off: '平价 · 运行中',
-				disabled: '峰时暂停 · 已关闭',
+				peak: '峰时·暂停',
+				held: (n) => `峰时·暂停 ${n}`,
+				bypass: '峰时·放行',
+				off: '平价',
+				disabled: '已关闭',
 				busy: '放行中…',
-				done: '已放行，继续跑',
-				doneAll: '已放行全部会话',
+				done: '已放行',
+				doneAll: '全部放行',
 				fail: '放行失败',
 				titlePeak: (wall, next) => `高峰时段（${wall}）：每一步模型请求会挂起等待，平价后自动续跑。\n下一次切换：${next}\n点击 = 放行当前会话直到本峰段结束。`,
 				titleHeld: (wall, next, n) => `高峰时段（${wall}）：当前有 ${n} 个会话被挂起。\n下一次切换：${next}\n点击 = 放行当前会话。`,
@@ -56,14 +56,14 @@ window.__ModuleLoader__.load({
 				detailOff: '当前不在高峰，无需操作。',
 			},
 			en: {
-				peak: 'Peak · auto-paused',
-				held: (n) => `Peak · ${n} paused`,
-				bypass: 'Peak · this session released',
-				off: 'Off-peak · running',
-				disabled: 'Peak pause · off',
+				peak: 'Peak · paused',
+				held: (n) => `Peak · ${n}`,
+				bypass: 'Peak · released',
+				off: 'Off-peak',
+				disabled: 'Pause off',
 				busy: 'Releasing…',
-				done: 'Released, resuming',
-				doneAll: 'Released all sessions',
+				done: 'Released',
+				doneAll: 'All released',
 				fail: 'Release failed',
 				titlePeak: (wall, next) => `Peak pricing (${wall}): each model request waits here and resumes automatically off-peak.\nNext switch: ${next}\nClick to release this session for the rest of the peak window.`,
 				titleHeld: (wall, next, n) => `Peak pricing (${wall}): ${n} session(s) waiting.\nNext switch: ${next}\nClick to release this session.`,
@@ -75,9 +75,10 @@ window.__ModuleLoader__.load({
 		}
 
 		const CSS = [
-			'.dsh-pp-dock{display:flex;flex-direction:column;align-items:flex-end;gap:6px;padding:0 2px 2px;font-size:12px;line-height:1.4}',
-			'.dsh-pp-pill{display:inline-flex;align-items:center;gap:6px;border:1px solid color-mix(in srgb,currentColor 22%,transparent);',
-			'background:color-mix(in srgb,currentColor 8%,transparent);color:inherit;border-radius:999px;padding:3px 10px;cursor:pointer;',
+			'.dsh-pp-dock{display:flex;flex-direction:column;align-items:flex-end;gap:6px;padding:0 2px 2px;font-size:12px;line-height:1.4;max-width:100%;min-width:0;flex:0 0 auto}',
+			'.dsh-pp-pill{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;white-space:nowrap;max-width:100%;',
+			'border:1px solid color-mix(in srgb,currentColor 22%,transparent);',
+			'background:color-mix(in srgb,currentColor 8%,transparent);color:inherit;border-radius:999px;padding:2px 8px;cursor:pointer;',
 			'font:inherit;transition:background .15s ease,opacity .15s ease}',
 			'.dsh-pp-pill:hover{background:color-mix(in srgb,currentColor 14%,transparent)}',
 			'.dsh-pp-pill:disabled{cursor:default;opacity:.6}',
