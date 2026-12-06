@@ -1,0 +1,9 @@
+# dsh-peak-pause 的 profile 装配行。
+#
+# 一行装进 profile：宿主半边（index.js）注册 /peak-pause/* 路由 + agent/pre-step 门控；
+# 浏览器半边经 package.json 的 dsh.client 声明，在同一行插入后由客户端模块加载。
+#
+# id 是插件实例名（日志/路由命名来源），name 必须是 npm 包名。
+- insert:
+    - id: peak-pause
+      name: dsh-peak-pause
