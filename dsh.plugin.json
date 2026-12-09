@@ -1,6 +1,6 @@
 {
   "id": "dsh-external/dsh-peak-pause",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "main": "./index.js",
   "engines": {
     "dsh": "*"
