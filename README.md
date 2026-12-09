@@ -36,6 +36,7 @@ Apply when：安装 / 升级 / 改这个包，或排查「峰时没停、平价�
 
 - 每 15 s 检查一次；只要还有被挂起的会话且已进入平价，立刻全部放行。
 - 挂起上限 `maxHoldMs`（默认 6 h）：超时自动放行，避免长期占着会话。
+- 新会话首轮不拦（`graceNewSession`，默认开）：会话标题要等第一次主请求的 header 落日志后才生成，拦在第一步会让会话永远没标题、聊天区空白；所以全新会话先跑一轮（含标题），第二轮起才按高峰拦。想严格拦首轮就设 `false`。
 - 用户点「停止」：这一条会话不再计入「被暂停」名单（`/state` 的 `stopped`），不会被当成在等。
 - 环境不支持 `webServer` 时插件仍会做门控，只是没有状态路由（徽标不显示）。
 
@@ -99,6 +100,7 @@ dsh plugin --profile desktop add file:"D:\path\to\dsh-peak-pause"
           - { start: "14:00", end: "18:00" }
         maxHoldMs: 21600000
         tickMs: 15000
+        graceNewSession: true
 ```
 
 | 键 | 默认 | 说明 |
@@ -107,6 +109,7 @@ dsh plugin --profile desktop add file:"D:\path\to\dsh-peak-pause"
 | `windows` | 两段 | `{start,end}` 数组，`HH:MM` 北京时间；空数组表示「没有高峰」 |
 | `maxHoldMs` | `21600000`（6 h） | 单次挂起上限，超时放行 |
 | `tickMs` | `15000` | 退峰检查间隔（毫秒） |
+| `graceNewSession` | `true` | 全新会话（无标题、还没产出 assistant 消息）的**第一步放行**：对话标题依赖主请求 header 才会生成，拦在第一步会让会话永远没有标题、聊天区一片空白。第一轮跑完后再按高峰拦。 |
 | `clock` | `null` | 仅测试用：注入固定时间 |
 
 ## HTTP 接口（宿主半边提供，同源）
