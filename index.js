@@ -84,6 +84,15 @@ const DEFAULT_CONFIG = Object.freeze({
   /** 后台判定间隔（毫秒）：每隔这么久检查一次是否已退出高峰，是则放行所有会话。 */
   tickMs: 15 * 1000,
   /**
+   * 新会话的首轮不拦（默认开）。
+   * 原因：会话标题要等第一次主请求的 header 落进日志后才会生成
+   * （`@deepseek-ai/dsh-session-title` 的 `onRequestHeader` 才 `startPending`）。
+   * 在 pre-step 就把第一步拦下 = 永远没有 header = 会话没有标题、内容一片空白、
+   * 想往上翻也翻不动。所以「没有标题且还没产出过 assistant 消息」的会话，
+   * 先放它把标题和首段内容生成出来，从第二次请求起再暂停。
+   */
+  graceNewSession: true,
+  /**
    * 时钟注入（仅供离线测试用，生产留空 = 用系统时钟）。
    * YAML 配置里写不进函数，所以生产环境它永远是 null；
    * 存在的意义是让 `tmp\test-peak-pause.mjs` 能在平价/高峰之间来回切换，验证"退峰自动续跑"。
@@ -192,11 +201,14 @@ export function apply(ctx, config = {}) {
   const enabled = settings.enabled !== false
   const maxHoldMs = Number.isFinite(settings.maxHoldMs) && settings.maxHoldMs > 0 ? settings.maxHoldMs : DEFAULT_CONFIG.maxHoldMs
   const tickMs = Number.isFinite(settings.tickMs) && settings.tickMs >= 1000 ? settings.tickMs : DEFAULT_CONFIG.tickMs
+  const graceNewSession = settings.graceNewSession !== false
 
   /** 正在被拦的会话：sessionId → { since, step, promise, resolve, signal, onAbort, timer }。 */
   const holds = new Map()
   /** 手动停止（用户点停止）后被判为"已停止生成"的会话：sessionId → 毫秒时间戳。 */
   const stoppedByUser = new Map()
+  /** 已经产出过 assistant 消息的会话：用来判断"这个会话是不是全新的"（新会话首轮不拦）。 */
+  const seenOutput = new Set()
 
   /**
    * 紧急放行（override）：用户说"我有急事，现在就跑"。
@@ -303,6 +315,39 @@ export function apply(ctx, config = {}) {
   }
 
   /**
+   * 读会话当前标题（没有标题服务 / 读失败都返回 undefined）。
+   * 标题的有无是"这个会话是不是全新的"最便宜、最准的信号。
+   */
+  function titleOf(session) {
+    if (session === undefined || session === null) return undefined
+    try {
+      const titles = ctx.get('sessionTitle')
+      if (titles === undefined || titles === null) return undefined
+      return titles.get(session)
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * 被拦之后补一个标题：`sessionTitle.refresh()` 会按第一条人类提示落一个兜底标题，
+   * 或走一次很小的标题请求，不经过 agent 主请求，所以不花对话 token。
+   * 没有它，高峰里新开的会话在侧栏就是一条无名记录，用户分不清在等什么。
+   */
+  function ensureTitle(session, sessionId) {
+    if (titleOf(session) !== undefined) return
+    try {
+      const titles = ctx.get('sessionTitle')
+      if (titles === undefined || titles === null || session === undefined || session === null) return
+      void Promise.resolve(titles.refresh(session)).catch((error) => {
+        warn(`title refresh for ${sessionId} failed: ${String(error?.message ?? error)}`)
+      })
+    } catch (error) {
+      warn(`title refresh for ${sessionId} threw: ${String(error?.message ?? error)}`)
+    }
+  }
+
+  /**
    * `agent/pre-step` 瀑布：高峰时拦住这一步，等放行后再继续。
    * 不 cancel、不删消息——拦住的是"下一次模型请求"，不是已经发生的事。
    */
@@ -332,6 +377,15 @@ export function apply(ctx, config = {}) {
       return pass()
     }
 
+    // 全新会话的首轮放行：没有标题 + 还没产出过 assistant 消息 → 让它先把标题和首段内容跑出来。
+    // 否则会拦在"第一次主请求"之前，标题永远生不出来，聊天区一片空白。
+    const session = payload?.agent?.session
+    if (graceNewSession && session !== undefined && session !== null
+      && !seenOutput.has(sessionId) && titleOf(session) === undefined) {
+      log(`grace: new session ${sessionId} runs its first turn so the title and first reply can land`)
+      return pass()
+    }
+
     const entry = {
       since: Date.now(),
       step: Number.isFinite(Number(payload?.step)) ? Number(payload.step) : null,
@@ -345,6 +399,9 @@ export function apply(ctx, config = {}) {
       entry.resolve = resolve
     })
     holds.set(sessionId, entry)
+
+    // 已经是老会话（有标题）却被拦：这期间侧栏得能认出它是谁。没标题就补一个，代价极小。
+    ensureTitle(session, sessionId)
 
     // 用户点停止 / 轮次被取消 → 立刻放行，让 loop 的 throwIfAborted 正常收尾
     if (entry.signal !== null && typeof entry.signal.addEventListener === 'function') {
@@ -391,6 +448,11 @@ export function apply(ctx, config = {}) {
           const sessionId = String(session?.id ?? event?.sessionId ?? '')
           if (sessionId === '') return
           const type = event?.type
+          if (type === 'assistant/message') {
+            // 有过模型输出 = 不再是"全新会话"，之后的请求照常拦
+            seenOutput.add(sessionId)
+            return
+          }
           if (type === 'turn/end') {
             const stopped = event?.data?.reason?.kind === 'aborted' && event?.data?.reason?.reason?.kind === 'user'
             if (stopped) stoppedByUser.set(sessionId, Date.now())
@@ -473,6 +535,7 @@ export function apply(ctx, config = {}) {
                 forced: forcePeakActive()
                   ? { until: forcePeakUntil, wall: wallClock(new Date(forcePeakUntil)).text }
                   : null,
+                graceNewSession,
                 held,
                 stopped,
               }
