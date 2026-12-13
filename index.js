@@ -526,12 +526,17 @@ export function apply(ctx, config = {}) {
              */
             const originAllowed = () => {
               const site = headers['sec-fetch-site']
-              if (typeof site === 'string' && site !== 'same-origin' && site !== 'none') return false
+              // 浏览器为跨站请求强制写 cross-site（页面脚本改不了）；同站/同源一律放给下面的 Origin 判断。
+              if (site === 'cross-site') return false
               const origin = headers.origin
               if (typeof origin === 'string' && origin !== '' && origin !== 'null') {
                 try {
-                  const host = new URL(origin).hostname
-                  if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') return false
+                  const parsed = new URL(origin)
+                  const host = parsed.hostname
+                  const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]'
+                  // 桌面壳可能以自定义 scheme（dsh-app:）或 file: 载入页面，这类来源也放行。
+                  const shell = parsed.protocol === 'dsh-app:' || parsed.protocol === 'file:'
+                  if (!loopback && !shell) return false
                 } catch {
                   return false
                 }
