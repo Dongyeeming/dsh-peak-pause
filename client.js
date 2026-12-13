@@ -37,6 +37,13 @@ window.__ModuleLoader__.load({
 		const RESUME_URL = '/peak-pause/resume'
 		const POLL_MS = 10 * 1000
 
+		/**
+		 * 写路由令牌：宿主在 `GET /peak-pause/state` 里下发，页面脚本从同源响应中读，
+		 * 调 POST 时放进 `x-peak-pause-token`。跨站页面读不到这个响应体（没有 CORS 头），
+		 * 所以拿不到令牌就改不了状态。旧版宿主不下发 → 为 null，此时不带这个头（向后兼容）。
+		 */
+		let writeToken = null
+
 		const TEXT = {
 			zh: {
 				peak: '峰时·暂停',
@@ -109,13 +116,18 @@ window.__ModuleLoader__.load({
 			if (!response.ok) throw new Error(`state ${response.status}`)
 			const body = await response.json()
 			if (body === null || typeof body !== 'object' || body.ok !== true) throw new Error('state payload')
+			if (typeof body.token === 'string' && body.token !== '') writeToken = body.token
 			return body
 		}
 
 		async function postResume(sessionId) {
 			const response = await fetch(RESUME_URL, {
 				method: 'POST',
-				headers: { 'content-type': 'application/json', accept: 'application/json' },
+				headers: {
+					'content-type': 'application/json',
+					accept: 'application/json',
+					...(writeToken === null ? {} : { 'x-peak-pause-token': writeToken }),
+				},
 				body: JSON.stringify(sessionId === null ? {} : { sessionId }),
 			})
 			if (!response.ok) throw new Error(`resume ${response.status}`)
