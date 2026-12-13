@@ -114,6 +114,26 @@ dsh plugin --profile desktop add file:"D:\path\to\dsh-peak-pause"
 
 ## HTTP 接口（宿主半边提供，同源）
 
+### 谁能调这些接口
+
+DSH 的 Web 服务跑在本机 `127.0.0.1`，**任何本机进程**都能连上来；浏览器里打开的**别的网站**也能向这个端口发跨站请求。所以路由做了三层校验：
+
+| 层 | 规则 | 挡住什么 |
+|---|---|---|
+| 来源头 | `Sec-Fetch-Site` 只接受 `same-origin` / `none`；`cross-site`、`same-site`（同站不同端口）直接 403 | 别的网站在浏览器里发起的请求（浏览器强制写这个头，页面脚本改不了） |
+| Origin | 若带 `Origin`，主机名必须是 `127.0.0.1` / `localhost` / `::1` | 公网页面、内网别的机器 |
+| 写令牌 | `POST` / `PATCH` 必须带 `x-peak-pause-token`，值取自 `GET /peak-pause/state` 的 `token` 字段（每次启动随机生成，不落盘） | 跨站页面（读不到响应体就没有令牌）、别的本机进程的误写 |
+
+非浏览器客户端（curl / 脚本）不带 `Sec-Fetch-Site`，视为本机可信进程；但写操作仍要先取令牌：
+
+```powershell
+$s = Invoke-RestMethod http://127.0.0.1:<port>/peak-pause/state
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:<port>/peak-pause/force `
+  -Headers @{ 'x-peak-pause-token' = $s.token } -ContentType 'application/json' -Body '{"minutes":5}'
+```
+
+**它挡不住什么（说清楚，别当安全感）**：本机上一个**愿意读进程内存或改代码**的程序。这不是插件的权限边界，而是操作系统级的；插件只能保证「浏览器里的第三方网站」和「顺手乱敲的本地脚本」不会误放行或误暂停。
+
 | 方法 | 路径 | 语义 |
 |---|---|---|
 | `GET` | `/peak-pause/state` | 当前判定与挂起清单。字段：`ok,enabled,peak,reason,label,wall,nextChangeAt,nextChangeWall,nextChangePeak,windows,bypass,forced,held,stopped` |
@@ -121,6 +141,8 @@ dsh plugin --profile desktop add file:"D:\path\to\dsh-peak-pause"
 | `POST` | `/peak-pause/force` | 调试：`{on?:true,minutes?:10}` 强制按高峰处理（纯内存，重启即失效） |
 
 `force` 是**测试通道**：真高峰一天只有 4 小时且限工作日，验「门 / 徽标 / 放行」不可能靠等到点。
+
+`GET /peak-pause/state` 的响应另含 `token`（写令牌，见上节），浏览器半边拿到后自动带在 `POST` 上。
 
 ## 验收
 
@@ -152,6 +174,7 @@ test/            两个离线测试（不进 npm 包）
 
 ## 变更
 
+- **1.2.0**：路由加来源校验 —— `Sec-Fetch-Site` 只放 `same-origin`/`none`、`Origin` 限本机回环、写操作要 `x-peak-pause-token`（启动时随机生成，经 `/state` 下发）；徽标自动带上令牌，旧用法不受影响。
 - **1.0.1**：高峰色由洋红 `#eb2f96` 改为红 `#ef4444`；徽标强制单行（`white-space:nowrap` + `flex:0 0 auto`），侧边栏展开时不再竖排折字；文案缩短为「平价 / 峰时·暂停 N / 峰时·放行 / 已关闭」。
 - **1.0.0**：首个公开版本。
 
