@@ -120,7 +120,7 @@ DSH 的 Web 服务跑在本机 `127.0.0.1`，**任何本机进程**都能连上�
 
 | 层 | 规则 | 挡住什么 |
 |---|---|---|
-| 来源头 | `Sec-Fetch-Site` 只接受 `same-origin` / `none`；`cross-site`、`same-site`（同站不同端口）直接 403 | 别的网站在浏览器里发起的请求（浏览器强制写这个头，页面脚本改不了） |
+| 来源 | 带 `Origin` 的请求必须是回环地址（`127.0.0.1` / `localhost` / `::1`）或桌面壳 scheme（`dsh-app:` / `file:`）；`Origin: null` 且 `Sec-Fetch-Site: cross-site` 的沙箱请求拒绝；**不带 `Origin`** 视为本机进程 | 公网页面（含 iframe 沙箱）里发起的请求（浏览器对跨源请求强制写 `Origin`，页面脚本改不了） |
 | Origin | 若带 `Origin`，主机名必须是 `127.0.0.1` / `localhost` / `::1` | 公网页面、内网别的机器 |
 | 写令牌 | `POST` / `PATCH` 必须带 `x-peak-pause-token`，值取自 `GET /peak-pause/state` 的 `token` 字段（每次启动随机生成，不落盘） | 跨站页面（读不到响应体就没有令牌）、别的本机进程的误写 |
 
