@@ -524,24 +524,26 @@ export function apply(ctx, config = {}) {
              *   - 非浏览器客户端（curl / 离线测试 / 本机其他进程）不带这个头 → 视为本机可信进程。
              *   - `Origin` 若存在，必须是 127.0.0.1 / localhost，挡住从公网页面发起的请求。
              */
+            /**
+             * 来源校验：浏览器对跨源请求总会写 `Origin`，页面脚本改不了它。
+             *   - 没有 `Origin` → 非浏览器客户端（curl / 本机脚本），本机可信；
+             *   - `Origin: null` → 桌面壳 / file: / 沙箱 iframe；此时若 `Sec-Fetch-Site: cross-site` 说明是网页里被沙箱化的跨站请求 → 拒；
+             *   - 有真实 `Origin` → 只放回环（127.0.0.1 / localhost / ::1）或桌面壳 scheme（dsh-app: / file:）。
+             */
             const originAllowed = () => {
-              const site = headers['sec-fetch-site']
-              // 浏览器为跨站请求强制写 cross-site（页面脚本改不了）；同站/同源一律放给下面的 Origin 判断。
-              if (site === 'cross-site') return false
               const origin = headers.origin
-              if (typeof origin === 'string' && origin !== '' && origin !== 'null') {
-                try {
-                  const parsed = new URL(origin)
-                  const host = parsed.hostname
-                  const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]'
-                  // 桌面壳可能以自定义 scheme（dsh-app:）或 file: 载入页面，这类来源也放行。
-                  const shell = parsed.protocol === 'dsh-app:' || parsed.protocol === 'file:'
-                  if (!loopback && !shell) return false
-                } catch {
-                  return false
-                }
+              const site = headers['sec-fetch-site']
+              if (typeof origin !== 'string' || origin === '') return true
+              if (origin === 'null') return site !== 'cross-site'
+              try {
+                const parsed = new URL(origin)
+                const host = parsed.hostname
+                const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]'
+                const shell = parsed.protocol === 'dsh-app:' || parsed.protocol === 'file:'
+                return loopback || shell
+              } catch {
+                return false
               }
-              return true
             }
             /** 写路由要求令牌一致（GET 只读，不要求：跨站本来就读不到响应体）。 */
             const writeAllowed = () => {
