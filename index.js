@@ -29,6 +29,8 @@
  * @module dsh-peak-pause
  */
 
+import { randomBytes, timingSafeEqual } from 'node:crypto'
+
 /** Cordis 插件名（= profiles\desktop\cordis.patch.yml 里 insert 的 id）。 */
 export const name = 'peak-pause'
 
@@ -202,6 +204,17 @@ export function apply(ctx, config = {}) {
   const maxHoldMs = Number.isFinite(settings.maxHoldMs) && settings.maxHoldMs > 0 ? settings.maxHoldMs : DEFAULT_CONFIG.maxHoldMs
   const tickMs = Number.isFinite(settings.tickMs) && settings.tickMs >= 1000 ? settings.tickMs : DEFAULT_CONFIG.tickMs
   const graceNewSession = settings.graceNewSession !== false
+
+  /**
+   * 写路由的一次性令牌（每进程随机）。
+   *
+   * 为什么需要：浏览器里**任何网页**都能向 `127.0.0.1:<port>` 发请求（localhost 不是安全边界，
+   * 它只是"同机"），所以 `resume` / `force` 这种会改变行为的 POST 必须能证明调用方是
+   * 本应用自己的页面。做法是：令牌只出现在 `GET /peak-pause/state` 的 JSON 里（跨站读不到
+   * 响应体，因为没有 CORS 头），页面拿到后放进 `x-peak-pause-token` 头再调写路由。
+   * 令牌不落盘、不进日志、重启即变。
+   */
+  const requestToken = randomBytes(24).toString('hex')
 
   /** 正在被拦的会话：sessionId → { since, step, promise, resolve, signal, onAbort, timer }。 */
   const holds = new Map()
@@ -478,6 +491,8 @@ export function apply(ctx, config = {}) {
           handler: async (req, res) => {
             const url = new URL(req.url ?? '/', 'http://127.0.0.1')
             const route = url.pathname.slice('/peak-pause'.length) || '/'
+            /** 测试里直接调 handler 时可能没有 headers 对象；真实 Node 请求一定有。 */
+            const headers = req.headers ?? {}
             const send = (status, body) => {
               const text = JSON.stringify(body)
               res.statusCode = status
@@ -502,6 +517,34 @@ export function apply(ctx, config = {}) {
                 return {}
               }
             }
+            /**
+             * 来源校验：只接受「本应用自己的页面」发来的请求。
+             *   - `Sec-Fetch-Site` 由浏览器强制写入、页面脚本改不了：同源 = `same-origin`；
+             *     别的站点发来是 `cross-site` / `same-site`（同站不同端口，例如另一个 localhost 服务）。
+             *   - 非浏览器客户端（curl / 离线测试 / 本机其他进程）不带这个头 → 视为本机可信进程。
+             *   - `Origin` 若存在，必须是 127.0.0.1 / localhost，挡住从公网页面发起的请求。
+             */
+            const originAllowed = () => {
+              const site = headers['sec-fetch-site']
+              if (typeof site === 'string' && site !== 'same-origin' && site !== 'none') return false
+              const origin = headers.origin
+              if (typeof origin === 'string' && origin !== '' && origin !== 'null') {
+                try {
+                  const host = new URL(origin).hostname
+                  if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1') return false
+                } catch {
+                  return false
+                }
+              }
+              return true
+            }
+            /** 写路由要求令牌一致（GET 只读，不要求：跨站本来就读不到响应体）。 */
+            const writeAllowed = () => {
+              const given = headers['x-peak-pause-token']
+              if (typeof given !== 'string' || given.length !== requestToken.length) return false
+              return timingSafeEqual(Buffer.from(given), Buffer.from(requestToken))
+            }
+
             const snapshot = () => {
               const verdict = peakNow()
               const boundary = nextBoundary(now(), windows)
@@ -536,11 +579,23 @@ export function apply(ctx, config = {}) {
                   ? { until: forcePeakUntil, wall: wallClock(new Date(forcePeakUntil)).text }
                   : null,
                 graceNewSession,
+                token: requestToken,
                 held,
                 stopped,
               }
             }
             try {
+              if (!originAllowed()) {
+                send(403, { ok: false, error: 'cross-origin request rejected' })
+                return
+              }
+              if ((req.method === 'POST' || req.method === 'PATCH') && !writeAllowed()) {
+                send(403, {
+                  ok: false,
+                  error: 'missing or invalid x-peak-pause-token (GET /peak-pause/state returns it)',
+                })
+                return
+              }
               if (route === '/state' && (req.method === 'GET' || req.method === 'HEAD')) {
                 send(200, snapshot())
                 return
