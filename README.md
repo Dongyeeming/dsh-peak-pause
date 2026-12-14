@@ -77,13 +77,16 @@ dsh plugin --profile desktop add file:"D:\path\to\dsh-peak-pause"
 | 平价 | 平价 | 绿 `#16a34a` | 展开/收起时段说明 |
 | 高峰、有会话在等 | 峰时·暂停 N | 红 `#ef4444` | **放行本会话**（到本峰段结束） |
 | 高峰、没有会话在等 | 峰时·暂停 | 红 | 放行本会话（预放行） |
-| 高峰、已放行 | 峰时·放行 | 红 | 再次放行（无副作用） |
+| 高峰、本会话已放行 | 峰时·放行 | 红 | **恢复暂停**（撤销本会话的放行） |
 | 已关闭 | 已关闭 | 灰 | 展开说明 |
 
 > 徽标是**单行**的（`white-space:nowrap` + `flex:0 0 auto`），侧边栏展开时不会被挤成竖排；
 > 完整文案只放在 `title` 提示与展开详情里。
 
-点击**只**调 `POST /peak-pause/resume`，**不发 prompt**。
+点击**只**调本插件自己的路由，**不发 prompt**：
+- 高峰未放行 → `POST /peak-pause/resume {sessionId}`（只放本会话）；
+- 已放行 → `POST /peak-pause/repause {sessionId}`（只撤本会话）。
+- 拿不到当前会话标识时，徽标只显示「未识别会话」并**不发任何请求** —— 绝不能退化成「全部放行」。
 
 ## 配置
 
@@ -136,9 +139,14 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:<port>/peak-pause/force `
 
 | 方法 | 路径 | 语义 |
 |---|---|---|
-| `GET` | `/peak-pause/state` | 当前判定与挂起清单。字段：`ok,enabled,peak,reason,label,wall,nextChangeAt,nextChangeWall,nextChangePeak,windows,bypass,forced,held,stopped` |
-| `POST` | `/peak-pause/resume` | `{sessionId?}` 放行一条；不带 `sessionId` 放行全部；`{minutes?}` 覆盖到点 |
+| `GET` | `/peak-pause/state` | 当前判定与挂起清单。字段：`ok,enabled,peak,reason,label,wall,nextChangeAt,nextChangeWall,nextChangePeak,windows,bypass,forced,held,stopped`；`bypass = {global,sessions,repaused}` |
+| `POST` | `/peak-pause/resume` | `{sessionId}` **必填**：放行**这一条**会话（缺参 → 400，绝不放行全部） |
+| `POST` | `/peak-pause/repause` | `{sessionId}` 撤销这一条的放行；`{all:true}` 撤销全部放行 |
+| `POST` | `/peak-pause/resume-all` | `{confirm:"all"}` **必填**：显式确认后放行全部会话（缺 confirm → 400） |
 | `POST` | `/peak-pause/force` | 调试：`{on?:true,minutes?:10}` 强制按高峰处理（纯内存，重启即失效） |
+
+> 1.2.1 起 `/resume` 不再接受空体：「一次点击误放全部」的根因就是空体被当成全局放行。要放全部必须显式走 `/resume-all {"confirm":"all"}`。
+> `/repause` 的会话会写入 `bypass.repaused`，在全局放行期间也优先生效（单条恢复暂停压过全局）。
 
 `force` 是**测试通道**：真高峰一天只有 4 小时且限工作日，验「门 / 徽标 / 放行」不可能靠等到点。
 
@@ -150,6 +158,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:<port>/peak-pause/force `
 2. `node test/client.test.mjs` — 客户端工厂契约、注册的 slot、首帧安全（离线，不需要 React）。
 3. 页面验收：`POST /peak-pause/force {"minutes":5}` → 徽标应立刻变红「峰时·暂停」；
    发一条消息应停住不耗 token；点徽标 → 消息继续；`POST /peak-pause/force {"on":false}` 恢复。
+4. 双会话验收（1.2.1 回归，必须过）：开 A、B 两个会话各发一条 → 都停住；在 A 点徽标 → **只有 A 继续**，B 仍停住；再看 A 的徽标变成「峰时·放行」，再点一次 → A 回到「峰时·暂停」且新消息重新被拦。
 
 ## 已知边界
 
@@ -174,6 +183,7 @@ test/            两个离线测试（不进 npm 包）
 
 ## 变更
 
+- **1.2.1**：修 1.2.0 徽标两个放行 bug —— ① 拿不到 `sessionId` 时不再发空体请求（空体会触发全局放行，一次点击放行所有会话）；`POST /resume` 缺 `sessionId` 现在直接 400，放全部必须显式 `POST /resume-all {"confirm":"all"}`。② 已放行的会话再点徽标 = `POST /repause` 撤销本会话放行（新增路由与 `bypass.repaused`），不再重复发 `/resume`。文案顺序改为 放行 → 挂起数 → 峰时，不再把「已放行」写成「峰时·暂停」。
 - **1.2.0**：路由加来源校验 —— `Sec-Fetch-Site` 只放 `same-origin`/`none`、`Origin` 限本机回环、写操作要 `x-peak-pause-token`（启动时随机生成，经 `/state` 下发）；徽标自动带上令牌，旧用法不受影响。
 - **1.0.1**：高峰色由洋红 `#eb2f96` 改为红 `#ef4444`；徽标强制单行（`white-space:nowrap` + `flex:0 0 auto`），侧边栏展开时不再竖排折字；文案缩短为「平价 / 峰时·暂停 N / 峰时·放行 / 已关闭」。
 - **1.0.0**：首个公开版本。
