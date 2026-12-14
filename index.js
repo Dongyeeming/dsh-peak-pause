@@ -234,6 +234,14 @@ export function apply(ctx, config = {}) {
   let globalBypassUntil = 0
 
   /**
+   * 在「全局放行」期间又被用户单独恢复暂停的会话。
+   * 为什么需要它：`/repause` 只该影响一条会话，但全局放行会让 `isBypassed()` 对每条都返回
+   * true——集合里的会话优先于 `globalBypassUntil` 生效，等全局放行到期/撤销时一起清掉。
+   * 徽标自己永远不会触发全局放行；这是给 `/resume-all` 调用方留的正确回退路径。
+   */
+  const repaused = new Set()
+
+  /**
    * 强制高峰（调试用）：把"现在就是高峰"焊到一个到期时刻。
    * 为什么需要它：真高峰一天只有 4 小时、还得是工作日，想验门/紫点/继续按钮得等到点。
    * 到点自动失效，**不会**改变真实判定。
@@ -259,9 +267,11 @@ export function apply(ctx, config = {}) {
 
   /** 这个会话现在有没有被 override 放行（已过期的顺手清掉）。 */
   function isBypassed(sessionId) {
+    if (repaused.has(sessionId)) return false
     const at = now().getTime()
     if (globalBypassUntil !== 0 && at >= globalBypassUntil) globalBypassUntil = 0
     if (globalBypassUntil !== 0) return true
+    if (globalBypassUntil === 0) repaused.clear()
     const until = bypassUntil.get(sessionId)
     if (until === undefined) return false
     if (at >= until) {
@@ -564,6 +574,12 @@ export function apply(ctx, config = {}) {
                 if (now().getTime() >= until) bypassUntil.delete(sessionId)
                 else bypass[sessionId] = { until, wall: wallClock(new Date(until)).text }
               }
+              const global =
+                globalBypassUntil === 0 || now().getTime() >= globalBypassUntil
+                  ? null
+                  : { until: globalBypassUntil, wall: wallClock(new Date(globalBypassUntil)).text }
+              // 全局放行没了，单独「恢复暂停」的标记也就没有意义了
+              if (global === null) repaused.clear()
               return {
                 ok: true,
                 enabled,
@@ -576,11 +592,9 @@ export function apply(ctx, config = {}) {
                 nextChangePeak: boundary === null ? null : boundary.peak,
                 windows: windows.map((window) => window.label),
                 bypass: {
-                  global:
-                    globalBypassUntil === 0 || now().getTime() >= globalBypassUntil
-                      ? null
-                      : { until: globalBypassUntil, wall: wallClock(new Date(globalBypassUntil)).text },
+                  global,
                   sessions: bypass,
+                  repaused: [...repaused],
                 },
                 forced: forcePeakActive()
                   ? { until: forcePeakUntil, wall: wallClock(new Date(forcePeakUntil)).text }
@@ -608,24 +622,74 @@ export function apply(ctx, config = {}) {
                 return
               }
               /**
-               * 紧急放行：`POST /peak-pause/resume`，body `{ sessionId?: string, minutes?: number }`。
-               *   - 带 sessionId → 只放这一条（侧栏紫点上的「继续」按钮走这条）
-               *   - 不带 → 全部放行
+               * 紧急放行（单会话）：`POST /peak-pause/resume`，body `{ sessionId, minutes? }`。
+               *   - **必须带 sessionId**：徽标只允许会话级放行；缺了直接 400，
+               *     绝不降级成"全体放行"（1.2.0 的 bug：空体把别的会话也放开了）。
+               *   - 全部放行另有独立路由 `/peak-pause/resume-all`，且必须 `{ confirm: "all" }`。
                * 默认管到本次峰段结束；平价时段调用则按 `minutes`（默认 30）分钟。
                */
               if (route === '/resume' && (req.method === 'POST' || req.method === 'PATCH')) {
                 const body = await readBody()
                 const sessionId = typeof body.sessionId === 'string' && body.sessionId !== '' ? body.sessionId : null
-                const until = overrideUntil(Number(body.minutes))
                 if (sessionId === null) {
-                  globalBypassUntil = until
-                  releaseAll('bypass-global')
-                } else {
-                  bypassUntil.set(sessionId, until)
-                  release(sessionId, 'bypass')
+                  send(400, {
+                    ok: false,
+                    error: 'sessionId required (use POST /peak-pause/resume-all {"confirm":"all"} to release every session)',
+                  })
+                  return
                 }
-                log(`override until ${wallClock(new Date(until)).text}${sessionId === null ? ' (all sessions)' : ` (${sessionId})`}`)
-                send(200, { ...snapshot(), resumed: sessionId ?? 'all', until, untilWall: wallClock(new Date(until)).text })
+                repaused.delete(sessionId)
+                const until = overrideUntil(Number(body.minutes))
+                bypassUntil.set(sessionId, until)
+                release(sessionId, 'bypass')
+                log(`override until ${wallClock(new Date(until)).text} (${sessionId})`)
+                send(200, { ...snapshot(), resumed: sessionId, until, untilWall: wallClock(new Date(until)).text })
+                return
+              }
+              /**
+               * 恢复暂停（撤销放行）：`POST /peak-pause/repause`，body `{ sessionId }` 或 `{ all: true }`。
+               * 只清放行标记，不取消、不动已经在跑的请求；被挂起的会话保持挂起。
+               * 徽标放行后再点一次走这条（第二击 = 撤销，而不是"再放行一次"）。
+               */
+              if (route === '/repause' && (req.method === 'POST' || req.method === 'PATCH')) {
+                const body = await readBody()
+                const all = body.all === true
+                const sessionId = typeof body.sessionId === 'string' && body.sessionId !== '' ? body.sessionId : null
+                if (!all && sessionId === null) {
+                  send(400, { ok: false, error: 'sessionId or {"all":true} required' })
+                  return
+                }
+                if (all) {
+                  bypassUntil.clear()
+                  globalBypassUntil = 0
+                  repaused.clear()
+                  log('repaused every session (bypass cleared)')
+                  send(200, { ...snapshot(), repaused: 'all' })
+                  return
+                }
+                bypassUntil.delete(sessionId)
+                // 全局放行还在时，单条「恢复暂停」必须能压过它
+                if (globalBypassUntil !== 0 && now().getTime() < globalBypassUntil) repaused.add(sessionId)
+                log(`repaused ${sessionId} (bypass cleared)`)
+                send(200, { ...snapshot(), repaused: sessionId })
+                return
+              }
+              /**
+               * 全部放行：`POST /peak-pause/resume-all`，body 必须 `{ confirm: "all" }`。
+               * 徽标永不调用；保留给明确知道后果的调用方（例如排查脚本）。
+               */
+              if (route === '/resume-all' && (req.method === 'POST' || req.method === 'PATCH')) {
+                const body = await readBody()
+                if (body.confirm !== 'all') {
+                  send(400, { ok: false, error: '{"confirm":"all"} required' })
+                  return
+                }
+                const until = overrideUntil(Number(body.minutes))
+                globalBypassUntil = until
+                repaused.clear()
+                releaseAll('bypass-global')
+                log(`override until ${wallClock(new Date(until)).text} (all sessions)`)
+                send(200, { ...snapshot(), resumed: 'all', until, untilWall: wallClock(new Date(until)).text })
                 return
               }
               /**
